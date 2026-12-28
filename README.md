@@ -1,5 +1,5 @@
-# DevPilot sample web application
+# Studio Supply
 
-Copy this directory into its own GitHub repository. It is a single Express HTTP server on `0.0.0.0`, default port 3000, with `/health`. Run `npm ci`, `npm test` and `npm start` locally.
+A synthetic MERN storefront for a DevPilot container check. The React client displays three products. Voting writes to a disposable MongoDB through Express. The sample has no payment or account functionality.
 
-The detector recognizes the Express dependency, lockfile and production start script. No AWS deployment of this sample has been performed. Review the generated Dockerfile and test the container before proceeding to future cloud provisioning.
+The workflow builds the generated Dockerfile, serves the client and API through the same public container port, and verifies the database-backed health check and vote persistence on the isolated runner. It uses no AWS credentials and publishes no image. The data is discarded after the run.

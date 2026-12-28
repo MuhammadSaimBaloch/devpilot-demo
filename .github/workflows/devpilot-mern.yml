@@ -1,0 +1,62 @@
+name: DevPilot MERN container test
+on:
+  push:
+    branches: ['devpilot/mern-test']
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Start disposable MongoDB
+        run: |
+          set -euo pipefail
+          docker network create devpilot-ci-net
+          docker run --detach --name devpilot-db --network devpilot-ci-net --publish 127.0.0.1:27017:27017 mongo:8.0.17
+          for attempt in $(seq 1 40); do
+            if docker exec devpilot-db mongosh --quiet --eval 'db.adminCommand({ping:1})' >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Test React and Express packages
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/devpilot_test
+        run: |
+          set -euo pipefail
+          npm ci --prefix client --ignore-scripts --no-fund --no-audit
+          npm ci --prefix server --ignore-scripts --no-fund --no-audit
+          npm test --prefix client
+          npm test --prefix server
+      - name: Build generated Dockerfile
+        run: docker build --pull --tag devpilot-ci:mern .
+      - name: Run the non-root image and wait for database health
+        run: |
+          set -euo pipefail
+          docker run --detach --name devpilot-smoke --network devpilot-ci-net --user 1000 --cap-drop ALL \
+            --security-opt no-new-privileges --memory 512m --cpus 1 \
+            --publish 127.0.0.1:18080:8080 --env PORT=8080 \
+            --env MONGODB_URI=mongodb://devpilot-db:27017/devpilot_smoke devpilot-ci:mern
+          for attempt in $(seq 1 40); do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' devpilot-smoke)" = healthy ]; then
+              test "$(docker exec devpilot-smoke id -u)" = 1000
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs --tail 50 devpilot-smoke
+          exit 1
+      - name: Verify storefront and MongoDB write and read
+        run: node smoke.mjs
+      - name: Remove test resources
+        if: always()
+        run: |
+          docker rm --force devpilot-smoke devpilot-db || true
+          docker network rm devpilot-ci-net || true
